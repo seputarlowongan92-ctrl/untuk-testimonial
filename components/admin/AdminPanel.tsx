@@ -201,9 +201,10 @@ const AdminPanel: React.FC = () => {
     }
 
     try {
-      const success = await adminCreateUser({
+      const createdEmail = createData.email.trim().toLowerCase();
+      const result = await adminCreateUser({
         fullName: createData.fullName,
-        email: createData.email,
+        email: createdEmail,
         phoneNumber: createData.phoneNumber,
         password: createData.password,
         balance: parseFloat(createData.balance) || 0,
@@ -211,7 +212,7 @@ const AdminPanel: React.FC = () => {
         isVerified: createData.isVerified
       });
 
-      if (success) {
+      if (result.success) {
         setIsCreateModalOpen(false);
         setCreateData({
           fullName: '',
@@ -222,12 +223,17 @@ const AdminPanel: React.FC = () => {
           isAdmin: false,
           isVerified: true
         });
+        setActionMessage({
+          type: 'success',
+          text: `Akun ${createdEmail} berhasil dibuat dan langsung tercatat di tabel Supabase profiles.`
+        });
+        setTimeout(() => setActionMessage(null), 5000);
         await loadData();
       } else {
-        setCreateError("Gagal menambahkan pengguna. Email mungkin sudah terdaftar.");
+        setCreateError(result.error || "Gagal menambahkan pengguna ke Supabase.");
       }
-    } catch (err) {
-      setCreateError("Terjadi kesalahan saat membuat pengguna.");
+    } catch (err: any) {
+      setCreateError(err?.message || "Terjadi kesalahan saat membuat pengguna.");
     } finally {
       setCreateLoading(false);
     }

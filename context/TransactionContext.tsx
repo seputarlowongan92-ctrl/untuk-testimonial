@@ -42,7 +42,7 @@ interface TransactionContextType {
   updateWithdrawalStatus: (withdrawalId: string, status: TransactionStatus) => Promise<boolean>;
   setCompanyBankInfoList: (info: CompanyBankInfo[]) => void;
   adminUpdateUserBalance: (userId: string, amount: number, type: 'set' | 'add') => Promise<void>;
-  adminCreateUser: (userData: Omit<User, 'id' | 'username' | 'notifications'> & { password: string }) => Promise<boolean>;
+  adminCreateUser: (userData: Omit<User, 'id' | 'username' | 'notifications'> & { password: string }) => Promise<{ success: boolean; error: string | null }>;
   getAllTransactions: () => Promise<Transaction[]>;
   getAllUsers: () => Promise<User[]>;
   updateUserVerification: (userId: string, isVerified: boolean) => Promise<void>;
@@ -228,11 +228,16 @@ export const TransactionProvider: React.FC<React.PropsWithChildren<{}>> = ({ chi
     }
   };
 
-  const adminCreateUser = async (userData: Omit<User, 'id' | 'username' | 'notifications'> & { password: string }): Promise<boolean> => {
+  const adminCreateUser = async (
+    userData: Omit<User, 'id' | 'username' | 'notifications'> & { password: string }
+  ): Promise<{ success: boolean; error: string | null }> => {
     setIsLoadingTransactions(true);
-    const newUser = await authService.adminCreateUser(userData);
+    const result = await authService.adminCreateUser(userData);
     setIsLoadingTransactions(false);
-    return !!newUser;
+    return {
+      success: Boolean(result.user),
+      error: result.error,
+    };
   };
 
   const updateDepositStatus = async (depositId: string, status: TransactionStatus): Promise<boolean> => {

@@ -154,85 +154,106 @@ const mapProfileToUser = (profile: any, authUser: any): User => {
   };
 };
 
-export const register = async (userData: Omit<User, 'id' | 'username' | 'isAdmin' | 'isVerified' | 'balance' | 'notifications' | 'profilePictureUrl'> & { password: string }): Promise<{ user: User | null; error: string | null }> => {
-  // Always save locally as fallback
-  const localUsers = getLocalUsers();
-  const existing = localUsers.find(u => u.email.toLowerCase() === userData.email.toLowerCase());
-  if (existing) {
-    return { user: null, error: 'Email sudah terdaftar. Silakan gunakan email lain atau langsung Login.' };
+const formatSupabaseWriteError = (err: any): string => {
+  const code = err?.code || '';
+  const message = err?.message || String(err || 'Unknown error');
+  if (code === '23505' || message.toLowerCase().includes('duplicate key') || message.toLowerCase().includes('unique')) {
+    return 'Email sudah terdaftar di database Supabase. Silakan gunakan email lain atau langsung Login.';
   }
+  if (code === '42P01' || message.toLowerCase().includes('could not find the table') || message.toLowerCase().includes('does not exist')) {
+    return 'Tabel profiles belum ada di Supabase. Jalankan kode SQL dari database.sql di Supabase SQL Editor terlebih dahulu.';
+  }
+  if (code === '42501' || message.toLowerCase().includes('row-level security')) {
+    return 'Akses simpan ke tabel profiles ditolak oleh RLS Supabase. Pastikan policy di database.sql sudah dijalankan.';
+  }
+  return `Gagal menyimpan akun ke Supabase: ${message}`;
+};
 
-  const newUser: User & { password: string } = {
-    id: 'user-' + Date.now(),
-    email: userData.email,
-    fullName: userData.fullName,
-    username: userData.email.split('@')[0],
-    phoneNumber: userData.phoneNumber || '',
-    isAdmin: false,
-    isVerified: true,
-    balance: 15000000,
-    notifications: [
-      {
-        id: 'notif-welcome-' + Date.now(),
-        userId: 'user-' + Date.now(),
-        message: 'Selamat datang di DUPOIN! Akun Anda siap digunakan untuk trading.',
-        date: new Date().toISOString(),
-        read: false
-      }
-    ],
-    password: userData.password
-  };
+export const register = async (
+  userData: Omit<User, 'id' | 'username' | 'isAdmin' | 'isVerified' | 'balance' | 'notifications' | 'profilePictureUrl'> & { password: string }
+): Promise<{ user: User | null; error: string | null }> => {
+  const cleanEmail = userData.email.trim().toLowerCase();
+  const cleanName = userData.fullName.trim();
+  const cleanPhone = (userData.phoneNumber || '').trim();
+  const username = cleanEmail.split('@')[0];
+  const nowIso = new Date().toISOString();
+  const userId = 'user-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  const welcomeNotifId = 'notif-welcome-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  const welcomeMsg = 'Selamat datang di DUPOIN! Akun Anda siap digunakan untuk trading.';
 
-  localUsers.push(newUser);
-  saveLocalUsers(localUsers);
-
-  // Attempt Supabase if available
+  // 1. Cek apakah email sudah terdaftar langsung di Supabase table `profiles`
   try {
-    const { data: authData, error: authError } = await supabase.auth.signUp({
-      email: userData.email,
-      password: userData.password,
-      options: {
-        data: {
-          full_name: userData.fullName,
-        }
-      }
-    });
+    const { data: existingRows, error: checkError } = await supabase
+      .from('profiles')
+      .select('id')
+      .ilike('email', cleanEmail)
+      .limit(1);
 
-    if (!authError && authData?.user) {
-      await supabase.from('profiles').upsert({
-        id: authData.user.id,
-        email: userData.email,
-        password: userData.password,
-        full_name: userData.fullName,
-        username: newUser.username,
-        phone_number: userData.phoneNumber || '',
-        balance: 15000000,
-        is_verified: true,
-        is_admin: false,
-        saved_bank_accounts: [],
-        created_at: new Date().toISOString()
-      });
-    } else {
-      await supabase.from('profiles').upsert({
-        id: newUser.id,
-        email: userData.email,
-        password: userData.password,
-        full_name: userData.fullName,
-        username: newUser.username,
-        phone_number: userData.phoneNumber || '',
-        balance: 15000000,
-        is_verified: true,
-        is_admin: false,
-        saved_bank_accounts: [],
-        created_at: new Date().toISOString()
-      });
+    if (checkError) {
+      return { user: null, error: formatSupabaseWriteError(checkError) };
     }
-  } catch {
-    // Supabase optional fallback
+    if (existingRows && existingRows.length > 0) {
+      return { user: null, error: 'Email sudah terdaftar di database. Silakan gunakan email lain atau langsung Login.' };
+    }
+  } catch (err: any) {
+    return {
+      user: null,
+      error: `Tidak dapat terhubung ke database Supabase (${err?.message || 'periksa koneksi internet / konfigurasi Supabase'}).`
+    };
   }
 
-  setLocalSession(newUser);
-  return { user: newUser, error: null };
+  // 2. Simpan langsung ke tabel Supabase `public.profiles`
+  try {
+    const { data: insertedProfile, error: insertError } = await supabase
+      .from('profiles')
+      .insert([{
+        id: userId,
+        email: cleanEmail,
+        password: userData.password,
+        full_name: cleanName,
+        username,
+        phone_number: cleanPhone,
+        balance: 15000000,
+        is_verified: true,
+        is_admin: false,
+        saved_bank_accounts: [],
+        created_at: nowIso
+      }])
+      .select()
+      .single();
+
+    if (insertError) {
+      return { user: null, error: formatSupabaseWriteError(insertError) };
+    }
+
+    // 3. Simpan notifikasi selamat datang ke tabel `public.notifications`
+    await supabase.from('notifications').insert([{
+      id: welcomeNotifId,
+      user_id: insertedProfile.id,
+      message: welcomeMsg,
+      date: nowIso,
+      read: false,
+      created_at: nowIso
+    }]);
+
+    const mappedUser = mapProfileToUser(insertedProfile, null);
+    mappedUser.notifications = [{
+      id: welcomeNotifId,
+      userId: insertedProfile.id,
+      message: welcomeMsg,
+      date: nowIso,
+      read: false
+    }];
+
+    // 4. Sinkronkan ke cache lokal
+    const localUsers = getLocalUsers().filter(u => u.email.toLowerCase() !== cleanEmail);
+    localUsers.push({ ...mappedUser, password: userData.password });
+    saveLocalUsers(localUsers);
+
+    return { user: mappedUser, error: null };
+  } catch (err: any) {
+    return { user: null, error: formatSupabaseWriteError(err) };
+  }
 };
 
 export const login = async (identifier: string, passwordAttempt: string): Promise<{ user: User | null; error: string | null }> => {
@@ -500,11 +521,11 @@ export const getAllUsers = async (): Promise<User[]> => {
       .select('*')
       .order('created_at', { ascending: false });
 
-    if (!error && profiles && profiles.length > 0) {
+    if (!error && Array.isArray(profiles)) {
       return profiles.map((p: any) => mapProfileToUser(p, null));
     }
   } catch {
-    // fallback to local users
+    // fallback to local users when offline
   }
 
   const localUsers = getLocalUsers();
@@ -656,73 +677,93 @@ export const setPrimarySavedBankAccount = async (userId: string, accountId: stri
   return true;
 };
 
-export const adminCreateUser = async (userData: Omit<User, 'id' | 'username' | 'notifications'> & { password: string }): Promise<User | null> => {
-  const localUsers = getLocalUsers();
-  const userId = 'user-' + Date.now();
-  const username = userData.email.split('@')[0];
+export const adminCreateUser = async (
+  userData: Omit<User, 'id' | 'username' | 'notifications'> & { password: string }
+): Promise<{ user: User | null; error: string | null }> => {
+  const cleanEmail = userData.email.trim().toLowerCase();
+  const cleanName = userData.fullName.trim();
+  const cleanPhone = (userData.phoneNumber || '').trim();
+  const userId = 'user-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  const username = cleanEmail.split('@')[0];
+  const nowIso = new Date().toISOString();
+  const notifId = 'notif-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  const notifMsg = 'Akun Anda telah dibuat oleh Administrator.';
 
-  const newUser: User & { password: string } = {
-    id: userId,
-    email: userData.email,
-    fullName: userData.fullName,
-    username,
-    phoneNumber: userData.phoneNumber || '',
-    isAdmin: userData.isAdmin || false,
-    isVerified: userData.isVerified ?? true,
-    balance: userData.balance || 0,
-    notifications: [
-      {
-        id: 'notif-' + Date.now(),
-        userId,
-        message: 'Akun Anda telah dibuat oleh Administrator.',
-        date: new Date().toISOString(),
-        read: false
-      }
-    ],
-    password: userData.password,
-    savedBankAccounts: []
-  };
-
-  localUsers.push(newUser);
-  saveLocalUsers(localUsers);
-
-  // LANGSUNG SIMPAN KE TABEL DATABASE `profiles`
+  // 1. Cek duplikasi email langsung di Supabase `profiles`
   try {
-    const { error: dbError } = await supabase.from('profiles').insert([
-      {
-        id: userId,
-        email: userData.email,
-        password: userData.password,
-        full_name: userData.fullName,
-        username,
-        phone_number: userData.phoneNumber || '',
-        is_admin: userData.isAdmin || false,
-        is_verified: userData.isVerified ?? true,
-        balance: userData.balance || 0,
-        saved_bank_accounts: [],
-        created_at: new Date().toISOString()
-      }
-    ]);
+    const { data: existingRows, error: checkError } = await supabase
+      .from('profiles')
+      .select('id')
+      .ilike('email', cleanEmail)
+      .limit(1);
+
+    if (checkError) {
+      return { user: null, error: formatSupabaseWriteError(checkError) };
+    }
+    if (existingRows && existingRows.length > 0) {
+      return { user: null, error: 'Email sudah terdaftar di database Supabase.' };
+    }
+  } catch (err: any) {
+    return {
+      user: null,
+      error: `Tidak dapat terhubung ke database Supabase (${err?.message || 'periksa koneksi internet / konfigurasi Supabase'}).`
+    };
+  }
+
+  // 2. Simpan langsung ke tabel Supabase `public.profiles`
+  try {
+    const { data: insertedProfile, error: dbError } = await supabase
+      .from('profiles')
+      .insert([
+        {
+          id: userId,
+          email: cleanEmail,
+          password: userData.password,
+          full_name: cleanName,
+          username,
+          phone_number: cleanPhone,
+          is_admin: userData.isAdmin || false,
+          is_verified: userData.isVerified ?? true,
+          balance: userData.balance || 0,
+          saved_bank_accounts: [],
+          created_at: nowIso
+        }
+      ])
+      .select()
+      .single();
 
     if (dbError) {
-      console.warn('Gagal menyimpan user baru ke tabel profiles:', dbError);
+      return { user: null, error: formatSupabaseWriteError(dbError) };
     }
-  } catch (dbErr) {
-    console.warn('Error saat insert ke tabel profiles:', dbErr);
-  }
 
-  // Daftarkan juga ke Supabase Auth jika cloud aktif
-  try {
-    await supabase.auth.signUp({
-      email: userData.email,
-      password: userData.password,
-      options: { data: { full_name: userData.fullName } }
-    });
-  } catch {
-    // handled
-  }
+    // 3. Simpan notifikasi awal ke tabel `public.notifications`
+    await supabase.from('notifications').insert([{
+      id: notifId,
+      user_id: insertedProfile.id,
+      message: notifMsg,
+      date: nowIso,
+      read: false,
+      created_at: nowIso
+    }]);
 
-  return sanitizeUser(newUser);
+    const mappedUser = mapProfileToUser(insertedProfile, null);
+    mappedUser.notifications = [{
+      id: notifId,
+      userId: insertedProfile.id,
+      message: notifMsg,
+      date: nowIso,
+      read: false
+    }];
+
+    // 4. Sinkronkan ke cache lokal agar langsung tersedia juga secara lokal
+    const localUsers = getLocalUsers().filter(u => u.email.toLowerCase() !== cleanEmail);
+    localUsers.push({ ...mappedUser, password: userData.password });
+    saveLocalUsers(localUsers);
+
+    return { user: mappedUser, error: null };
+  } catch (dbErr: any) {
+    return { user: null, error: formatSupabaseWriteError(dbErr) };
+  }
 };
 
 export const hasClaimedCustomAdmin = (): boolean => {
@@ -836,11 +877,8 @@ export const claimAdminAccount = async (adminData: {
     localUsers.push(adminUserWithPwd);
   }
 
-  saveLocalUsers(localUsers);
-  localStorage.setItem(ADMIN_CLAIMED_KEY, 'true');
-
   try {
-    await supabase.from('profiles').upsert({
+    const { error: upsertError } = await supabase.from('profiles').upsert({
       id: adminUserWithPwd.id,
       email: adminUserWithPwd.email,
       password: adminUserWithPwd.password,
@@ -853,9 +891,31 @@ export const claimAdminAccount = async (adminData: {
       saved_bank_accounts: adminUserWithPwd.savedBankAccounts || [],
       created_at: nowIso
     });
-  } catch {
-    // Local persistence succeeds even if cloud DB is offline
+
+    if (upsertError) {
+      return { user: null, error: formatSupabaseWriteError(upsertError) };
+    }
+
+    const adminNotif = adminUserWithPwd.notifications[0];
+    if (adminNotif) {
+      await supabase.from('notifications').insert([{
+        id: adminNotif.id,
+        user_id: adminUserWithPwd.id,
+        message: adminNotif.message,
+        date: adminNotif.date,
+        read: false,
+        created_at: adminNotif.date
+      }]);
+    }
+  } catch (err: any) {
+    return {
+      user: null,
+      error: `Tidak dapat menyimpan akun Admin ke Supabase (${err?.message || 'periksa koneksi / tabel Supabase'}).`
+    };
   }
+
+  saveLocalUsers(localUsers);
+  localStorage.setItem(ADMIN_CLAIMED_KEY, 'true');
 
   const safeAdmin = sanitizeUser(adminUserWithPwd);
   setLocalSession(safeAdmin);

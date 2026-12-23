@@ -57,7 +57,7 @@ const RegisterForm: React.FC = () => {
            <CheckCircleIcon className="w-20 h-20 mx-auto mb-4" />
            <h2 className="text-3xl font-bold mb-3">Pendaftaran Berhasil!</h2>
            <p className="text-sm leading-relaxed text-gray-300">
-             Akun Anda telah aktif dan terverifikasi secara otomatis. Silakan masuk untuk mulai berdagang.
+             Akun Anda telah tercatat di database Supabase dan aktif secara otomatis. Silakan masuk untuk mulai berdagang.
            </p>
         </div>
         <Link to="/">
