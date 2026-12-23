@@ -5,18 +5,36 @@ import { useTransactions } from '../../context/TransactionContext';
 import { E_WALLET_OPTIONS, BANK_OPTIONS } from '../../constants';
 import { TransactionStatus } from '../../types';
 import WalletLayout from './WalletLayout';
-import { 
-  InformationCircleIcon, 
-  ChevronDownIcon, 
-  BuildingLibraryIcon, 
-  CheckCircleIcon,
-  XCircleIcon,
-} from '@heroicons/react/24/solid';
+import { XCircleIcon } from '@heroicons/react/24/solid';
+
+const ITEMS_PER_PAGE = 5;
+
+const getShortBankLabel = (fullName: string): string => {
+  const match = fullName.match(/\(([^)]+)\)/);
+  if (match && match[1]) return match[1].toUpperCase();
+  return fullName
+    .replace(/^Bank\s+/i, '')
+    .trim()
+    .toUpperCase();
+};
+
+const formatAccountSpaces = (raw: string): string => {
+  const clean = raw.replace(/\s+/g, '');
+  if (!clean) return '';
+  return clean.replace(/(\d{4})(?=\d)/g, '$1 ');
+};
+
+const formatAccountDashes = (raw: string): string => {
+  if (!raw) return '';
+  const clean = raw.trim();
+  if (clean.includes('-') || clean.includes(' ')) return clean;
+  return clean.replace(/(\d{4})(?=\d)/g, '$1-');
+};
 
 const WalletWithdrawal: React.FC = () => {
   const { user, savedBankAccounts, addBankAccount } = useAuth();
   const { balance, withdraw, isLoadingTransactions, withdrawalHistory, accountMode } = useTransactions();
-  
+
   const [amount, setAmount] = useState<string>('');
   const [method, setMethod] = useState<'bank' | 'e-wallet'>('bank');
   const [selectedAccountChoice, setSelectedAccountChoice] = useState<string>('');
@@ -24,13 +42,16 @@ const WalletWithdrawal: React.FC = () => {
   const [accountNumber, setAccountNumber] = useState<string>('');
   const [accountHolderName, setAccountHolderName] = useState<string>('');
   const [saveToSettings, setSaveToSettings] = useState<boolean>(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [historySearch, setHistorySearch] = useState<string>('');
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const isLowBalance = balance <= 0;
   const isAccountDeactivated = user ? user.isVerified === false : false;
+  const isSavedSelected = selectedAccountChoice.startsWith('saved:');
+  const isManualSelected = selectedAccountChoice.startsWith('bank:') || selectedAccountChoice.startsWith('ewallet:');
 
-  // Otomatis terisi jika ada rekening penarikan yang sudah tersimpan di Pengaturan.
+  // Auto-fill primary saved bank account if available
   useEffect(() => {
     if (savedBankAccounts && savedBankAccounts.length > 0) {
       const primary = savedBankAccounts.find(a => a.isPrimary) || savedBankAccounts[0];
@@ -65,14 +86,12 @@ const WalletWithdrawal: React.FC = () => {
         setMethod(isEwallet ? 'e-wallet' : 'bank');
       }
     } else if (choice.startsWith('bank:')) {
-      const bName = choice.replace('bank:', '');
-      setBankOrEwalletName(bName);
+      setBankOrEwalletName(choice.replace('bank:', ''));
       setMethod('bank');
       setAccountNumber('');
       setAccountHolderName('');
     } else if (choice.startsWith('ewallet:')) {
-      const ewName = choice.replace('ewallet:', '');
-      setBankOrEwalletName(ewName);
+      setBankOrEwalletName(choice.replace('ewallet:', ''));
       setMethod('e-wallet');
       setAccountNumber('');
       setAccountHolderName('');
@@ -85,7 +104,7 @@ const WalletWithdrawal: React.FC = () => {
 
   const handleQuickSaveToSettings = async () => {
     if (!bankOrEwalletName.trim() || !accountNumber.trim() || !accountHolderName.trim()) {
-      setMessage({ type: 'error', text: 'Lengkapi nama bank, nomor rekening, dan nama pemilik terlebih dahulu untuk menyimpan ke pengaturan.' });
+      setMessage({ type: 'error', text: 'Please complete bank name, account number, and account holder name first.' });
       return;
     }
     const ok = await addBankAccount({
@@ -95,7 +114,7 @@ const WalletWithdrawal: React.FC = () => {
       isPrimary: !savedBankAccounts || savedBankAccounts.length === 0,
     });
     if (ok) {
-      setMessage({ type: 'success', text: 'Rekening berhasil disimpan ke Pengaturan Akun dan akan otomatis terisi untuk penarikan berikutnya!' });
+      setMessage({ type: 'success', text: 'Bank account saved successfully and selected for withdrawal.' });
     }
   };
 
@@ -103,49 +122,48 @@ const WalletWithdrawal: React.FC = () => {
     e.preventDefault();
     if (!user) return;
 
-    // CEK STATUS AKTIVASI AKUN: Jika akun dinonaktifkan, blokir penarikan!
     if (isAccountDeactivated) {
       setMessage({ type: 'error', text: 'Akun Belum Aktif Silahkan Hubungi Admin' });
       return;
     }
-    
+
     if (accountMode === 'demo') {
-      setMessage({ type: 'error', text: 'Penarikan tidak dapat dilakukan pada mode Demo.' });
+      setMessage({ type: 'error', text: 'Withdrawals are disabled in Demo mode.' });
       return;
     }
 
     if (!bankOrEwalletName.trim()) {
-      setMessage({ type: 'error', text: 'Silakan pilih tujuan bank atau e-wallet penarikan.' });
+      setMessage({ type: 'error', text: 'Please select a withdrawal bank or e-wallet destination.' });
       return;
     }
 
     if (!accountNumber.trim()) {
-      setMessage({ type: 'error', text: 'Nomor rekening atau nomor e-wallet tidak boleh kosong.' });
+      setMessage({ type: 'error', text: 'Account number is required.' });
       return;
     }
 
     if (!accountHolderName.trim()) {
-      setMessage({ type: 'error', text: 'Nama pemilik rekening tidak boleh kosong.' });
+      setMessage({ type: 'error', text: 'Account holder name is required.' });
       return;
     }
 
     const numAmount = parseFloat(amount.replace(/\D/g, ''));
     if (isNaN(numAmount) || numAmount <= 0) {
-      setMessage({ type: 'error', text: 'Masukkan jumlah penarikan yang valid.' });
+      setMessage({ type: 'error', text: 'Please enter a valid withdrawal amount.' });
       return;
     }
 
     if (numAmount < 10000) {
-      setMessage({ type: 'error', text: 'Jumlah penarikan minimal Rp 10.000.' });
+      setMessage({ type: 'error', text: 'Minimum withdrawal amount is Rp 10,000.' });
       return;
     }
 
     if (numAmount > balance) {
-      setMessage({ type: 'error', text: 'Saldo tidak mencukupi untuk melakukan penarikan.' });
+      setMessage({ type: 'error', text: 'Insufficient balance for this withdrawal.' });
       return;
     }
 
-    if (saveToSettings && !selectedAccountChoice.startsWith('saved:')) {
+    if (saveToSettings && !isSavedSelected) {
       await addBankAccount({
         bankName: bankOrEwalletName,
         accountNumber: accountNumber.trim(),
@@ -158,14 +176,15 @@ const WalletWithdrawal: React.FC = () => {
     const result = await withdraw(numAmount, fullMethodName, bankOrEwalletName, accountNumber, accountHolderName);
 
     if (result.success) {
-      const trxId = result.transactionId || ('WD-' + Date.now());
-      setMessage({ 
-        type: 'success', 
-        text: `Penarikan IDR Balance no ${trxId} berhasil diajukan, mohon tunggu kami akan memproses penarikan dana Anda.` 
+      const trxId = result.transactionId || `WD${Date.now()}`;
+      setMessage({
+        type: 'success',
+        text: `Withdrawal IDR Balance no ${trxId} has been successfully, please wait we will process your withdrawal.`
       });
       setAmount('');
+      setCurrentPage(1);
     } else {
-      setMessage({ type: 'error', text: result.message || 'Penarikan gagal diproses.' });
+      setMessage({ type: 'error', text: result.message || 'Withdrawal failed to process.' });
     }
   };
 
@@ -173,15 +192,6 @@ const WalletWithdrawal: React.FC = () => {
     window.print();
   };
 
-  const formatAccountNumberDisplay = (raw: string): string => {
-    if (!raw) return '';
-    const clean = raw.trim();
-    if (clean.includes('-') || clean.includes(' ')) return clean;
-    // Format dalam kelompok 4 digit dengan tanda hubung persis seperti di gambar
-    return clean.replace(/(\d{4})(?=\d)/g, '$1-');
-  };
-
-  // Filter history based on search
   const filteredHistory = withdrawalHistory.filter(wd => {
     if (!historySearch.trim()) return true;
     const lower = historySearch.toLowerCase();
@@ -194,421 +204,417 @@ const WalletWithdrawal: React.FC = () => {
     );
   });
 
+  const totalPages = Math.max(1, Math.ceil(filteredHistory.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedHistory = filteredHistory.slice(
+    (safePage - 1) * ITEMS_PER_PAGE,
+    safePage * ITEMS_PER_PAGE
+  );
+
   return (
     <WalletLayout>
-      {/* Peringatan jika akun dinonaktifkan */}
+      {/* Account Deactivated Notice */}
       {isAccountDeactivated && (
-        <div className="bg-[#F20D16]/10 border border-[#F20D16]/30 text-[#D10B12] p-4 rounded-xl font-bold text-sm mb-6 flex items-center gap-3 shadow-sm animate-pulse">
+        <div className="bg-[#F20D16]/10 border border-[#F20D16]/30 text-[#D10B12] p-4 rounded-xl text-sm mb-5 flex items-center gap-3">
           <XCircleIcon className="w-6 h-6 text-[#F20D16] shrink-0" />
           <div>
-            <p className="font-extrabold text-base">Akun Belum Aktif Silahkan Hubungi Admin</p>
-            <p className="font-normal text-xs text-[#89939D] mt-0.5">
+            <p className="font-bold text-base">Akun Belum Aktif Silahkan Hubungi Admin</p>
+            <p className="text-xs text-[#6B7A85] mt-0.5">
               Akun Anda saat ini dinonaktifkan oleh administrator. Fitur penarikan dana sementara tidak dapat digunakan.
             </p>
           </div>
         </div>
       )}
 
-      {/* Alert Feedback Banner */}
-      {message && message.type === 'success' && (
-        <div className="bg-[#00C99A] text-white p-4 rounded-xl font-medium text-sm leading-relaxed mb-6 shadow-sm border border-emerald-400/30 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <CheckCircleIcon className="w-5 h-5 shrink-0" />
-            <span>{message.text}</span>
-          </div>
-          <button onClick={() => setMessage(null)} className="text-white/80 hover:text-white font-bold ml-2">✕</button>
+      {/* ================= TOP CARD: WITHDRAWAL FORM (EXACT REFERENCE LAYOUT) ================= */}
+      <div className="bg-white border border-gray-200 rounded-xl shadow-xs overflow-hidden mb-6">
+        {/* Card Header */}
+        <div className="px-5 sm:px-7 py-5 border-b border-gray-100 flex items-center justify-between">
+          <h3 className="text-[#3F4A54] text-2xl font-medium tracking-tight">Withdrawal</h3>
+          <Link
+            to="/setting?tab=bank"
+            className="text-xs font-medium text-[#08B9ED] hover:underline whitespace-nowrap"
+          >
+            Manage Bank Account
+          </Link>
         </div>
-      )}
 
-      {message && message.type === 'error' && (
-        <div className="bg-[#F20D16] text-white p-4 rounded-xl font-medium text-sm leading-relaxed mb-6 shadow-sm flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <XCircleIcon className="w-5 h-5 shrink-0" />
-            <span>{message.text}</span>
-          </div>
-          <button onClick={() => setMessage(null)} className="text-white/80 hover:text-white font-bold ml-2">✕</button>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* ================= LEFT COLUMN: WITHDRAWAL FORM (4 cols) ================= */}
-        <div className="lg:col-span-5">
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="text-[#45545C] text-xl font-bold tracking-tight">Withdrawal</h3>
-              <Link 
-                to="/setting?tab=bank"
-                className="text-xs text-[#08B9ED] hover:underline font-semibold flex items-center gap-1"
-                title="Kelola rekening tersimpan di Pengaturan"
+        <form onSubmit={handleSubmit} className="px-5 sm:px-7 py-6 space-y-5">
+          {/* Feedback Banner inside Card (exact position from screenshot) */}
+          {message && message.type === 'success' && (
+            <div className="bg-[#00C48C] text-white px-5 py-4 rounded-md text-sm sm:text-[15px] leading-relaxed font-normal flex items-start justify-between gap-3">
+              <span>{message.text}</span>
+              <button
+                type="button"
+                onClick={() => setMessage(null)}
+                className="text-white/80 hover:text-white font-bold text-xs shrink-0 mt-0.5 cursor-pointer"
+                aria-label="Close message"
               >
-                <BuildingLibraryIcon className="w-3.5 h-3.5" />
-                <span>Pengaturan Rekening</span>
-              </Link>
+                ✕
+              </button>
             </div>
-            
-            <form onSubmit={handleSubmit} className="p-5 space-y-4">
-              
-              {/* Available Balance Section */}
-              <div>
-                <label className="block text-[#89939D] text-xs font-semibold mb-1.5">Available Balance</label>
-                <div className="flex rounded-lg overflow-hidden border border-gray-300">
-                  <div className="bg-white text-[#45545C] text-sm px-3.5 py-2.5 border-r border-gray-300 font-bold flex items-center justify-center min-w-[54px]">
-                    IDR
-                  </div>
-                  <div className={`flex-1 ${isLowBalance ? 'bg-[#F20D16] text-white' : 'bg-[#00C99A] text-white'} text-sm px-3.5 py-2.5 font-bold font-sans tabular-nums flex items-center`}>
-                    {isLowBalance ? 'No Balance' : `Rp ${balance.toLocaleString('id-ID')}`}
-                  </div>
-                </div>
+          )}
+
+          {message && message.type === 'error' && (
+            <div className="bg-[#EE0000] text-white px-5 py-4 rounded-md text-sm sm:text-[15px] leading-relaxed font-normal flex items-start justify-between gap-3">
+              <span>{message.text}</span>
+              <button
+                type="button"
+                onClick={() => setMessage(null)}
+                className="text-white/80 hover:text-white font-bold text-xs shrink-0 mt-0.5 cursor-pointer"
+                aria-label="Close message"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          {/* Available Balance */}
+          <div>
+            <label className="block text-[#7A8691] text-sm font-normal mb-2">
+              Available Balance
+            </label>
+            <div className="flex rounded-md overflow-hidden border border-gray-300 h-[48px]">
+              <div className="bg-white text-[#49545E] text-sm px-4 border-r border-gray-200 font-medium flex items-center justify-center min-w-[60px]">
+                IDR
               </div>
-
-              {/* Currency (Fixed) */}
-              <div>
-                <label className="block text-[#89939D] text-xs font-semibold mb-1.5">Withdrawal Currency</label>
-                <div className="bg-white border border-gray-300 rounded-lg px-3.5 py-2.5 text-[#45545C] text-sm flex items-center justify-between">
-                  <span>IDR (Indonesia Rupiah)</span>
-                  <ChevronDownIcon className="w-4 h-4 text-[#89939D]" />
-                </div>
+              <div
+                className={`flex-1 ${
+                  isLowBalance ? 'bg-[#EE0000] text-white' : 'bg-[#00C48C] text-white'
+                } text-sm sm:text-[15px] px-4 font-normal tabular-nums flex items-center`}
+              >
+                {isLowBalance ? 'No Balance' : `Rp ${balance.toLocaleString('en-US')}`}
               </div>
+            </div>
+          </div>
 
-              {/* Withdrawal To */}
-              <div>
-                <label className="block text-[#89939D] text-xs font-semibold mb-1.5">Withdrawal To</label>
-                <div className="relative">
-                  <select 
-                    className="w-full bg-white border border-gray-300 rounded-lg px-3.5 py-2.5 text-[#45545C] text-sm outline-none focus:border-[#08B9ED] appearance-none pr-8 cursor-pointer"
-                    value={selectedAccountChoice}
-                    onChange={(e) => handleAccountChoiceChange(e.target.value)}
-                    disabled={isAccountDeactivated}
-                  >
-                    <option value="">-- Pilih Rekening / Bank Penarikan --</option>
-                    
-                    {savedBankAccounts && savedBankAccounts.length > 0 && (
-                      <optgroup label="⭐ Rekening Tersimpan (Pengaturan)">
-                        {savedBankAccounts.map(acc => (
-                          <option key={acc.id} value={`saved:${acc.id}`}>
-                            {acc.bankName} - {acc.accountNumber} ({acc.accountHolderName}){acc.isPrimary ? ' [Utama]' : ''}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
+          {/* Withdrawal Currency */}
+          <div>
+            <label className="block text-[#7A8691] text-sm font-normal mb-2">
+              Withdrawal Currency
+            </label>
+            <div className="relative">
+              <select
+                aria-label="Withdrawal Currency"
+                value="IDR"
+                disabled={isAccountDeactivated}
+                onChange={() => undefined}
+                className="w-full h-[48px] bg-white border border-gray-300 rounded-md px-4 pr-10 text-[#3F4A54] text-sm sm:text-[15px] appearance-none outline-none focus:border-[#08B9ED] cursor-pointer"
+              >
+                <option value="IDR">IDR (Indonesia Rupiah)</option>
+              </select>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[#A0AAB4] text-[10px]"
+              >
+                ▼
+              </span>
+            </div>
+          </div>
 
-                    <optgroup label="🏦 Bank Lain (Input Manual)">
-                      {BANK_OPTIONS.map(b => (
-                        <option key={b} value={`bank:${b}`}>Bank : {b}</option>
-                      ))}
-                    </optgroup>
+          {/* Withdrawal To */}
+          <div>
+            <label className="block text-[#7A8691] text-sm font-normal mb-2">
+              Withdrawal To
+            </label>
+            <div className="relative">
+              <select
+                aria-label="Withdrawal To"
+                className="w-full h-[48px] bg-white border border-gray-300 rounded-md px-4 pr-10 text-[#3F4A54] text-sm sm:text-[15px] appearance-none outline-none focus:border-[#08B9ED] cursor-pointer"
+                value={selectedAccountChoice}
+                onChange={(e) => handleAccountChoiceChange(e.target.value)}
+                disabled={isAccountDeactivated}
+              >
+                <option value="">Select Bank / E-Wallet</option>
 
-                    <optgroup label="📱 E-Wallet (Input Manual)">
-                      {E_WALLET_OPTIONS.map(e => (
-                        <option key={e} value={`ewallet:${e}`}>E-Wallet : {e}</option>
-                      ))}
-                    </optgroup>
-                  </select>
-                  <ChevronDownIcon className="w-4 h-4 text-[#89939D] absolute right-3 top-3.5 pointer-events-none" />
-                </div>
-                
-                <input 
+                {savedBankAccounts && savedBankAccounts.length > 0 && (
+                  <optgroup label="Saved Accounts">
+                    {savedBankAccounts.map(acc => {
+                      const isEwallet = E_WALLET_OPTIONS.some(e =>
+                        acc.bankName.toLowerCase().includes(e.toLowerCase())
+                      );
+                      const prefix = isEwallet ? 'E-Wallet' : 'Bank';
+                      const shortBank = getShortBankLabel(acc.bankName);
+                      const formattedNo = formatAccountSpaces(acc.accountNumber);
+                      return (
+                        <option key={acc.id} value={`saved:${acc.id}`}>
+                          {prefix} : {acc.accountHolderName.toUpperCase()} {shortBank} {formattedNo}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                )}
+
+                <optgroup label="Bank Transfer (Manual)">
+                  {BANK_OPTIONS.map(b => (
+                    <option key={b} value={`bank:${b}`}>
+                      Bank : {b}
+                    </option>
+                  ))}
+                </optgroup>
+
+                <optgroup label="E-Wallet (Manual)">
+                  {E_WALLET_OPTIONS.map(e => (
+                    <option key={e} value={`ewallet:${e}`}>
+                      E-Wallet : {e}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[#A0AAB4] text-[10px]"
+              >
+                ▼
+              </span>
+            </div>
+
+            {/* Show manual account inputs only when user picks a manual bank/e-wallet option */}
+            {isManualSelected && (
+              <div className="mt-3 space-y-2.5">
+                <input
                   type="text"
-                  placeholder="Nomor Rekening / No. HP E-Wallet"
-                  className="w-full bg-white border border-gray-300 rounded-lg px-3.5 py-2 text-[#45545C] text-sm outline-none focus:border-[#08B9ED] mt-2 font-sans tabular-nums placeholder:text-gray-400"
+                  placeholder={method === 'bank' ? 'Account Number' : 'E-Wallet Phone Number'}
+                  className="w-full h-[44px] bg-white border border-gray-300 rounded-md px-4 text-[#3F4A54] text-sm outline-none focus:border-[#08B9ED] tabular-nums placeholder:text-[#9AA5B1]"
                   value={accountNumber}
                   onChange={e => setAccountNumber(e.target.value)}
                   disabled={isAccountDeactivated}
                 />
-                <input 
+                <input
                   type="text"
-                  placeholder="Nama Pemilik Rekening"
-                  className="w-full bg-white border border-gray-300 rounded-lg px-3.5 py-2 text-[#45545C] text-sm outline-none focus:border-[#08B9ED] mt-2 uppercase placeholder:text-gray-400"
+                  placeholder="Account Holder Name"
+                  className="w-full h-[44px] bg-white border border-gray-300 rounded-md px-4 text-[#3F4A54] text-sm outline-none focus:border-[#08B9ED] uppercase placeholder:text-[#9AA5B1]"
                   value={accountHolderName}
                   onChange={e => setAccountHolderName(e.target.value)}
                   disabled={isAccountDeactivated}
                 />
-
-                {selectedAccountChoice.startsWith('saved:') ? (
-                  <div className="mt-2.5 bg-emerald-50 border border-emerald-200/80 rounded-lg p-2.5 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-1.5 text-emerald-800 font-semibold">
-                      <CheckCircleIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>Rekening otomatis terisi dari Pengaturan</span>
-                    </div>
-                    <Link 
-                      to="/setting?tab=bank"
-                      className="text-[11px] text-[#08B9ED] hover:underline font-bold shrink-0 ml-2"
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-[#5F6B76]">
+                    <input
+                      type="checkbox"
+                      checked={saveToSettings}
+                      onChange={(e) => setSaveToSettings(e.target.checked)}
+                      disabled={isAccountDeactivated}
+                      className="w-4 h-4 text-[#08B9ED] rounded border-gray-300 focus:ring-[#08B9ED] cursor-pointer"
+                    />
+                    <span>Save this account to Account Settings</span>
+                  </label>
+                  {accountNumber && accountHolderName && bankOrEwalletName && !isAccountDeactivated && (
+                    <button
+                      type="button"
+                      onClick={handleQuickSaveToSettings}
+                      className="text-xs bg-slate-100 hover:bg-[#08B9ED] hover:text-white text-[#45545C] px-3 py-1 rounded transition-colors font-medium cursor-pointer"
                     >
-                      Kelola
-                    </Link>
-                  </div>
-                ) : (
-                  <div className="mt-2.5 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-[#45545C] hover:text-[#08B9ED]">
-                        <input
-                          type="checkbox"
-                          checked={saveToSettings}
-                          onChange={(e) => setSaveToSettings(e.target.checked)}
-                          disabled={isAccountDeactivated}
-                          className="w-4 h-4 text-[#08B9ED] rounded border-gray-300 focus:ring-[#08B9ED] cursor-pointer"
-                        />
-                        <span className="font-medium">Simpan rekening ini ke Pengaturan Akun</span>
-                      </label>
-                      {accountNumber && accountHolderName && bankOrEwalletName && !isAccountDeactivated && (
-                        <button
-                          type="button"
-                          onClick={handleQuickSaveToSettings}
-                          className="text-[11px] bg-slate-100 hover:bg-[#08B9ED] hover:text-white text-[#45545C] px-2.5 py-1 rounded transition-colors font-semibold cursor-pointer"
-                        >
-                          Simpan Sekarang
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Amount Withdrawal */}
-              <div>
-                <label className="block text-[#89939D] text-xs font-semibold mb-1.5">Amount Withdrawal</label>
-                <div className="flex rounded-lg overflow-hidden border border-gray-300 focus-within:border-[#08B9ED]">
-                  <div className="bg-white text-[#45545C] text-sm px-3.5 py-2.5 border-r border-gray-300 font-bold flex items-center justify-center min-w-[54px]">
-                    IDR
-                  </div>
-                  <input 
-                    type="text" 
-                    placeholder="Contoh: 1,000,000"
-                    className="flex-1 bg-white px-3.5 py-2.5 text-[#45545C] text-sm outline-none font-sans tabular-nums placeholder:text-[#89939D]"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    disabled={isAccountDeactivated}
-                  />
-                </div>
-              </div>
-
-              {/* Submit Button */}
-              <div className="pt-2">
-                {isAccountDeactivated ? (
-                  <div className="space-y-2">
-                    <button 
-                      type="button" 
-                      disabled={true}
-                      className="w-full bg-gray-400 text-white font-bold py-2.5 px-6 rounded-lg text-sm cursor-not-allowed opacity-80 shadow-none"
-                    >
-                      Akun Belum Aktif Silahkan Hubungi Admin
+                      Save Now
                     </button>
-                    <p className="text-xs text-red-600 text-center font-semibold">
-                      Akun Belum Aktif Silahkan Hubungi Admin
-                    </p>
-                  </div>
-                ) : (
-                  <button 
-                    type="submit" 
-                    disabled={isLoadingTransactions} 
-                    className="w-full sm:w-auto bg-[#08B9ED] hover:bg-[#07A6D5] text-white font-bold py-2.5 px-6 rounded-lg text-sm transition-all shadow-sm active:scale-[0.99] disabled:opacity-60 cursor-pointer"
-                  >
-                    {isLoadingTransactions ? 'Memproses...' : 'Submit Withdrawal'}
-                  </button>
-                )}
-              </div>
-
-              {/* Notice Box */}
-              <div className="bg-amber-50/80 border border-amber-200 p-3.5 rounded-lg text-amber-900 text-xs mt-4">
-                <div className="flex items-start">
-                  <InformationCircleIcon className="w-4 h-4 mr-1.5 mt-0.5 text-amber-600 shrink-0" />
-                  <div>
-                    <span className="font-bold block mb-0.5">Catatan Penarikan:</span>
-                    <p className="text-amber-800">Min Rp 10.000, Max Rp 500.000.000, Biaya Penarikan (Fee) 0%.</p>
-                  </div>
+                  )}
                 </div>
               </div>
-
-            </form>
+            )}
           </div>
+
+          {/* Amount Withdrawal */}
+          <div>
+            <label className="block text-[#7A8691] text-sm font-normal mb-2">
+              Amount Withdrawal
+            </label>
+            <div className="flex rounded-md overflow-hidden border border-gray-300 h-[48px] focus-within:border-[#08B9ED] transition-colors">
+              <div className="bg-white text-[#49545E] text-sm px-4 border-r border-gray-200 font-medium flex items-center justify-center min-w-[60px]">
+                IDR
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="Amount Withdrawal"
+                className="flex-1 bg-white px-4 text-[#3F4A54] text-sm sm:text-[15px] outline-none tabular-nums placeholder:text-[#9AA5B1]"
+                value={amount}
+                onChange={(e) => {
+                  const digitsOnly = e.target.value.replace(/\D/g, '');
+                  if (!digitsOnly) {
+                    setAmount('');
+                    return;
+                  }
+                  setAmount(parseInt(digitsOnly, 10).toLocaleString('en-US'));
+                }}
+                disabled={isAccountDeactivated}
+              />
+            </div>
+          </div>
+
+          {/* Submit Action */}
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+            {isAccountDeactivated ? (
+              <button
+                type="button"
+                disabled
+                className="w-full sm:w-auto bg-gray-400 text-white font-semibold py-2.5 px-6 rounded-md text-sm cursor-not-allowed opacity-80"
+              >
+                Akun Belum Aktif Silahkan Hubungi Admin
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={isLoadingTransactions}
+                className="w-full sm:w-auto bg-[#08B9ED] hover:bg-[#07A6D5] text-white font-semibold py-2.5 px-6 rounded-md text-sm transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {isLoadingTransactions ? 'Processing...' : 'Submit Withdrawal'}
+              </button>
+            )}
+            <p className="text-xs text-[#7A8691] tabular-nums">
+              Min Rp 10,000 · Max Rp 500,000,000 · Fee 0%
+            </p>
+          </div>
+        </form>
+      </div>
+
+      {/* ================= BOTTOM CARD: WITHDRAWAL HISTORY ================= */}
+      <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-xs flex flex-col">
+        <div className="bg-[#38485B] px-5 py-3.5 flex items-center justify-between">
+          <h3 className="text-white text-lg font-medium tracking-wide">
+            Withdrawal History
+          </h3>
         </div>
 
-        {/* ================= RIGHT COLUMN: WITHDRAWAL HISTORY (7 cols, EXACT MATCH TO SCREENSHOTS) ================= */}
-        <div className="lg:col-span-7">
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm flex flex-col">
-            
-            {/* Dark Slate Top Header Bar from Screenshot: "Withdrawal History" */}
-            <div className="bg-[#38485B] px-5 py-3.5 flex items-center justify-between">
-              <h3 className="text-white text-lg font-medium tracking-wide">
-                Withdrawal History
-              </h3>
+        <div className="p-5 flex-1 flex flex-col justify-between">
+          <div>
+            {/* PDF and Print Buttons */}
+            <div className="flex space-x-2 mb-3">
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="bg-[#0096EB] hover:bg-[#0084D1] text-white text-xs px-4 py-1.5 rounded font-medium transition-colors cursor-pointer"
+              >
+                PDF
+              </button>
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="bg-[#0096EB] hover:bg-[#0084D1] text-white text-xs px-4 py-1.5 rounded font-medium transition-colors cursor-pointer"
+              >
+                Print
+              </button>
             </div>
-            
-            <div className="p-5 flex-1 flex flex-col justify-between">
-              <div>
-                {/* PDF and Print Buttons */}
-                <div className="flex space-x-2 mb-3">
-                  <button 
-                    onClick={handlePrint}
-                    className="bg-[#0096EB] hover:bg-[#0084D1] text-white text-xs px-4 py-1.5 rounded font-medium transition-colors shadow-xs cursor-pointer"
-                  >
-                    PDF
-                  </button>
-                  <button 
-                    onClick={handlePrint}
-                    className="bg-[#0096EB] hover:bg-[#0084D1] text-white text-xs px-4 py-1.5 rounded font-medium transition-colors shadow-xs cursor-pointer"
-                  >
-                    Print
-                  </button>
-                </div>
 
-                {/* Filter / Search Box from Screenshot */}
-                <div className="mb-4">
-                  <input
-                    type="text"
-                    value={historySearch}
-                    onChange={(e) => setHistorySearch(e.target.value)}
-                    placeholder=""
-                    className="w-48 bg-white border border-gray-300 rounded px-2.5 py-1 text-xs text-gray-700 outline-none focus:border-[#0096EB]"
-                  />
-                </div>
-                
-                {/* History Table matching screenshot */}
-                <div className="overflow-x-auto border border-gray-200 rounded-none">
-                  <table className="w-full text-center border-collapse border border-gray-200">
-                    <thead>
-                      <tr className="bg-white border-b border-gray-200 text-[#5A6A7E] text-xs font-semibold">
-                        <th className="p-3 border-r border-gray-200 w-24">
-                          <div className="inline-flex items-center gap-1">
-                            <span>Fee</span>
-                            <span className="text-[10px] text-gray-400">⬍</span>
+            {/* Search Input */}
+            <div className="mb-4">
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => {
+                  setHistorySearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Search history..."
+                className="w-56 bg-white border border-gray-300 rounded px-2.5 py-1.5 text-xs text-gray-700 outline-none focus:border-[#0096EB]"
+              />
+            </div>
+
+            {/* History Table */}
+            <div className="overflow-x-auto border border-gray-200">
+              <table className="w-full text-center border-collapse border border-gray-200">
+                <thead>
+                  <tr className="bg-white border-b border-gray-200 text-[#5A6A7E] text-xs font-semibold">
+                    <th className="p-3 border-r border-gray-200 w-24">Fee</th>
+                    <th className="p-3 border-r border-gray-200 w-36">Received</th>
+                    <th className="p-3 border-r border-gray-200">Berita</th>
+                    <th className="p-3 w-32">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {paginatedHistory.map(wd => {
+                    const isDone = wd.status === TransactionStatus.SUCCESS;
+                    const isPending = wd.status === TransactionStatus.PENDING;
+                    const isRejected =
+                      wd.status === TransactionStatus.REJECTED ||
+                      wd.status === TransactionStatus.CANCELLED ||
+                      wd.status === TransactionStatus.FAILED;
+
+                    const textColorClass = isDone ? 'text-[#2B3442]' : 'text-[#C0392B]';
+
+                    return (
+                      <tr key={wd.id} className="text-xs transition-colors hover:bg-slate-50/50">
+                        <td className={`p-4 border-r border-gray-200 tabular-nums align-top ${textColorClass}`}>
+                          Rp 0
+                        </td>
+                        <td className={`p-4 border-r border-gray-200 tabular-nums align-top ${textColorClass}`}>
+                          <div>Rp</div>
+                          <div className="font-medium mt-0.5">
+                            {wd.amount.toLocaleString('en-US')}
                           </div>
-                        </th>
-                        <th className="p-3 border-r border-gray-200 w-36">
-                          <div className="inline-flex items-center gap-1">
-                            <span>Received</span>
-                            <span className="text-[10px] text-gray-400">⬍</span>
+                        </td>
+                        <td className={`p-4 border-r border-gray-200 text-center leading-relaxed align-top ${textColorClass}`}>
+                          <div>Withdrawal</div>
+                          <div>IDR</div>
+                          <div>Balance</div>
+                          <div>To: Bank</div>
+                          <div>Account</div>
+                          <div className="uppercase">(IDR) {wd.accountHolderName}</div>
+                          <div className="uppercase font-medium">{wd.bankOrEwalletName || wd.method}</div>
+                          <div className="font-medium tracking-wider tabular-nums">
+                            {formatAccountDashes(wd.accountNumber)}
                           </div>
-                        </th>
-                        <th className="p-3 border-r border-gray-200">
-                          <div className="inline-flex items-center gap-1">
-                            <span>Berita</span>
-                            <span className="text-[10px] text-gray-400">⬍</span>
-                          </div>
-                        </th>
-                        <th className="p-3 w-32">
-                          <div className="inline-flex items-center gap-1">
-                            <span>Status</span>
-                            <span className="text-[10px] text-gray-400">⬍</span>
-                          </div>
-                        </th>
+                        </td>
+                        <td className="p-4 align-top text-center">
+                          {isDone && (
+                            <span className="inline-block px-4 py-1.5 rounded-lg text-white font-medium text-xs bg-[#00BA88]">
+                              Done
+                            </span>
+                          )}
+                          {isPending && (
+                            <span className="inline-block px-4 py-1.5 rounded-lg text-white font-medium text-xs bg-[#EB7654]">
+                              Pending
+                            </span>
+                          )}
+                          {isRejected && (
+                            <span className="inline-block px-4 py-1.5 rounded-lg text-white font-medium text-xs bg-[#DC2626]">
+                              Rejected
+                            </span>
+                          )}
+                          {!isDone && !isPending && !isRejected && (
+                            <span className="inline-block px-3 py-1 rounded text-gray-700 bg-gray-200 font-medium text-xs">
+                              {wd.status}
+                            </span>
+                          )}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-200">
-                      {filteredHistory.map(wd => {
-                        const isDone = wd.status === TransactionStatus.SUCCESS;
-                        const isPending = wd.status === TransactionStatus.PENDING;
-                        const isRejected = wd.status === TransactionStatus.REJECTED || wd.status === TransactionStatus.CANCELLED || wd.status === TransactionStatus.FAILED;
+                    );
+                  })}
 
-                        // ATUR WARNA TEKS SESUAI INSTRUKSI USER:
-                        // "teksnya juga merah kalau masih pending dan teksya jadi hitam jika done"
-                        const textColorClass = isPending 
-                          ? 'text-[#C0392B]' 
-                          : isDone 
-                          ? 'text-[#2B3442]' 
-                          : 'text-[#C0392B]';
-
-                        return (
-                          <tr key={wd.id} className="text-xs transition-colors hover:bg-slate-50/50">
-                            
-                            {/* Fee Cell */}
-                            <td className={`p-4 border-r border-gray-200 font-sans tabular-nums align-top ${textColorClass}`}>
-                              Rp 0
-                            </td>
-
-                            {/* Received Cell (Dua baris persis seperti di screenshot) */}
-                            <td className={`p-4 border-r border-gray-200 font-sans align-top ${textColorClass}`}>
-                              <div>Rp</div>
-                              <div className="font-medium mt-0.5">
-                                {wd.amount.toLocaleString('en-US')}
-                              </div>
-                            </td>
-
-                            {/* Berita Cell (Persis seperti di screenshot) */}
-                            <td className={`p-4 border-r border-gray-200 text-center leading-relaxed align-top ${textColorClass}`}>
-                              <div>Withdrawal</div>
-                              <div>IDR</div>
-                              <div>Balance</div>
-                              <div>To: Bank</div>
-                              <div>Account</div>
-                              <div className="uppercase">
-                                (IDR) {wd.accountHolderName}
-                              </div>
-                              <div className="uppercase font-medium">
-                                {wd.bankOrEwalletName || wd.method}
-                              </div>
-                              <div className="font-sans font-medium tracking-wider">
-                                {formatAccountNumberDisplay(wd.accountNumber)}
-                              </div>
-                            </td>
-
-                            {/* Status Cell (Badge Done hijau / Pending salmon peach persis seperti di screenshot) */}
-                            <td className="p-4 align-top text-center">
-                              {isDone && (
-                                <span className="inline-block px-4 py-1.5 rounded-lg text-white font-medium text-xs bg-[#00BA88] shadow-xs">
-                                  Done
-                                </span>
-                              )}
-
-                              {isPending && (
-                                <span className="inline-block px-4 py-1.5 rounded-lg text-white font-medium text-xs bg-[#EB7654] shadow-xs">
-                                  Pending
-                                </span>
-                              )}
-
-                              {isRejected && (
-                                <span className="inline-block px-4 py-1.5 rounded-lg text-white font-medium text-xs bg-[#DC2626] shadow-xs">
-                                  Rejected
-                                </span>
-                              )}
-
-                              {!isDone && !isPending && !isRejected && (
-                                <span className="inline-block px-3 py-1 rounded text-gray-700 bg-gray-200 font-medium text-xs">
-                                  {wd.status}
-                                </span>
-                              )}
-                            </td>
-
-                          </tr>
-                        );
-                      })}
-
-                      {filteredHistory.length === 0 && (
-                        <tr>
-                          <td colSpan={4} className="p-12 text-center text-gray-400 text-xs">
-                            Belum ada riwayat penarikan dana.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Bottom Pagination Matching Screenshot: Previous [ 1 ] Next */}
-              <div className="flex items-center justify-center gap-3 mt-8 text-xs text-[#89939D]">
-                <button 
-                  type="button"
-                  className="hover:text-gray-700 transition-colors cursor-pointer"
-                >
-                  Previous
-                </button>
-                <span className="w-6 h-6 bg-[#EBA315] text-white font-bold rounded flex items-center justify-center text-xs shadow-xs">
-                  1
-                </span>
-                <button 
-                  type="button"
-                  className="hover:text-gray-700 transition-colors cursor-pointer"
-                >
-                  Next
-                </button>
-              </div>
-
+                  {filteredHistory.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="p-12 text-center text-gray-400 text-xs">
+                        Belum ada riwayat penarikan dana.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
-        </div>
 
+          {/* Pagination */}
+          <div className="flex items-center justify-center gap-3 mt-6 text-xs text-[#89939D]">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              className="hover:text-gray-700 transition-colors disabled:opacity-40 cursor-pointer"
+            >
+              Previous
+            </button>
+            <span className="w-6 h-6 bg-[#EBA315] text-white font-bold rounded flex items-center justify-center text-xs">
+              {safePage}
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              className="hover:text-gray-700 transition-colors disabled:opacity-40 cursor-pointer"
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </div>
     </WalletLayout>
   );

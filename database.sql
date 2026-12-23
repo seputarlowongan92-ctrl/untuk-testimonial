@@ -162,31 +162,47 @@ EXECUTE FUNCTION public.handle_updated_at();
 -- produksi/publik, disarankan migrasi ke Supabase Auth + hash password
 -- dan membatasi policy per auth.uid() serta role admin.
 -- --------------------------------------------------------------------
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.profiles TO anon, authenticated;
+GRANT ALL ON TABLE public.transactions TO anon, authenticated;
+GRANT ALL ON TABLE public.trade_orders TO anon, authenticated;
+GRANT ALL ON TABLE public.notifications TO anon, authenticated;
+GRANT ALL ON TABLE public.company_bank_info TO anon, authenticated;
+
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.trade_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.company_bank_info ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS "Public access for profiles" ON public.profiles;
+DO $$
+DECLARE
+    pol RECORD;
+BEGIN
+    FOR pol IN
+        SELECT policyname, tablename
+        FROM pg_policies
+        WHERE schemaname = 'public'
+          AND tablename IN ('profiles', 'transactions', 'trade_orders', 'notifications', 'company_bank_info')
+    LOOP
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, pol.tablename);
+    END LOOP;
+END $$;
+
 CREATE POLICY "Public access for profiles" ON public.profiles
-FOR ALL USING (true) WITH CHECK (true);
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
-DROP POLICY IF EXISTS "Public access for transactions" ON public.transactions;
 CREATE POLICY "Public access for transactions" ON public.transactions
-FOR ALL USING (true) WITH CHECK (true);
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
-DROP POLICY IF EXISTS "Public access for trade_orders" ON public.trade_orders;
 CREATE POLICY "Public access for trade_orders" ON public.trade_orders
-FOR ALL USING (true) WITH CHECK (true);
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
-DROP POLICY IF EXISTS "Public access for notifications" ON public.notifications;
 CREATE POLICY "Public access for notifications" ON public.notifications
-FOR ALL USING (true) WITH CHECK (true);
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
-DROP POLICY IF EXISTS "Public access for company_bank_info" ON public.company_bank_info;
 CREATE POLICY "Public access for company_bank_info" ON public.company_bank_info
-FOR ALL USING (true) WITH CHECK (true);
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- Aktifkan Supabase Realtime agar perubahan saldo/transaksi/user otomatis
 -- sinkron ke semua perangkat yang sedang membuka aplikasi
